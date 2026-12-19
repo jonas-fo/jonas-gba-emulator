@@ -1,5 +1,5 @@
 #include "spi_driver_esp32_c6.hpp"
-
+//TODO: This is currently hard coded for the GC9A01A and C6, but should be made more generic to support other displays as well.
 void spi2_init(){
     //enable the SPI pins
     volatile uint32_t* gpio_enable_w1ts_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_ENABLE_W1TS_REG);

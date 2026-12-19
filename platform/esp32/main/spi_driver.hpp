@@ -1,3 +1,4 @@
+//TODO: This does not currently work. Update to make it look like the c6 header file.
 #include <stdint.h>
 
 #define SPI_2_BASE_ADDRESS 0x60024000

@@ -126,6 +126,7 @@
 
 void spi2_init();
 void spi2_write_byte(uint8_t data);
-void set_dc_pin(bool state);
+void spi2_write_x_bytes(uint8_t* data, uint32_t length);
+void spi2_wait_for_ready();
 
 void setup_spi(uint32_t cmd, uint32_t addr, uint32_t dummy, uint32_t din);

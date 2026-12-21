@@ -1,11 +1,10 @@
 #include "spi_driver_esp32_c6.hpp"
-//TODO: This is currently hard coded for the GC9A01A and C6, but should be made more generic to support other displays as well.
+//TODO: This is currently hard coded for the GC9A01A and ESP32-C6, but should be made more generic to support other displays as well.
 void spi2_init(){
     //enable the SPI pins
     volatile uint32_t* gpio_enable_w1ts_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_ENABLE_W1TS_REG);
     volatile uint32_t* gpio_enable_w1tc_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_ENABLE_W1TC_REG);
     *gpio_enable_w1ts_reg = 1 << D1;
-    *gpio_enable_w1ts_reg = 1 << D3;
     *gpio_enable_w1ts_reg = 1 << D8;
     *gpio_enable_w1tc_reg = 1 << D9;
     *gpio_enable_w1ts_reg = 1 << D10;
@@ -15,11 +14,6 @@ void spi2_init(){
     volatile uint32_t* io_mux_gpiod1_reg = reinterpret_cast<volatile uint32_t*> (IO_MUX_BASE_ADDRESS+IO_MUX_GPIOn_REG(D1));
     *io_mux_gpiod1_reg = (*io_mux_gpiod1_reg & ~(0b111U << 12)) | IO_MUX_MCU_SEL;
     
-    //Set gpio d3 to a regular old GPIO pin
-    volatile uint32_t* gpio_funcd3_out_sel_cfg_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_FUNCx_OUT_SEL_CFG_REG(D3));
-    *gpio_funcd3_out_sel_cfg_reg = ((*gpio_funcd3_out_sel_cfg_reg & ~(0b11111111U)) | 128U | GPIO_FUNCx_OEN_SEL) & (~(GPIO_FUNCx_OEN_INV_SEL | GPIO_FUNCx_OUT_INV_SEL));
-    volatile uint32_t* io_mux_gpiod3_reg = reinterpret_cast<volatile uint32_t*> (IO_MUX_BASE_ADDRESS+IO_MUX_GPIOn_REG(D3));
-    *io_mux_gpiod3_reg = (*io_mux_gpiod3_reg & ~(0b111U << 12)) | IO_MUX_MCU_SEL;
 
     //Set gpio d8 to route the clock
     volatile uint32_t* gpio_funcd8_out_sel_cfg_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_FUNCx_OUT_SEL_CFG_REG(D8));
@@ -112,8 +106,7 @@ void spi2_init(){
 }
 
 void spi2_write_byte(uint8_t data){
-    volatile uint32_t* spi_cmd_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_CMD_REG);
-    while(*spi_cmd_reg & SPI_USR);
+    spi2_wait_for_ready();
 
     volatile uint32_t* spi_w0_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_W0_REG);
     *spi_w0_reg = data;
@@ -130,6 +123,42 @@ void spi2_write_byte(uint8_t data){
     *spi_dma_conf_reg |= SPI_DMA_AFIFO_RST;
     *spi_dma_conf_reg &= ~SPI_DMA_AFIFO_RST;
 
+    volatile uint32_t* spi_cmd_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_CMD_REG);
+    *spi_cmd_reg |= SPI_UPDATE;
+
+    while (*spi_cmd_reg & SPI_UPDATE);
+
+    *spi_cmd_reg |= SPI_USR;
+}
+void spi2_write_x_bytes(uint8_t* data, uint32_t length){
+    if (length == 0 || length > 64) {
+        return;
+    }
+    spi2_wait_for_ready();
+
+    volatile uint32_t* spi_ms_dlen_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_MS_DLEN_REG);
+    *spi_ms_dlen_reg = (*spi_ms_dlen_reg & ~(0b111111111111111111U)) | (length*8U-1U); //GC9A01A recieves length in bytes bit data.
+
+    volatile uint32_t* spi_w0_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_W0_REG);
+    for(uint32_t i = 0; i < (length+3)/4; i++){
+        spi_w0_reg[i] = 0;
+        for(uint32_t j = 0; j < 4; j++){
+            if(i*4+j < length){
+                spi_w0_reg[i] |= (uint32_t)data[i*4+j] << (8*j);
+            }
+        }
+    }
+
+    //I am not sure if this should rather be done after data preperation, and then every time data is transferred
+    volatile uint32_t* spi_dma_conf_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_DMA_CONF_REG);
+    *spi_dma_conf_reg |= SPI_RX_AFIFO_RST;
+    *spi_dma_conf_reg &= ~SPI_RX_AFIFO_RST;
+    *spi_dma_conf_reg |= SPI_BUF_AFIFO_RST;
+    *spi_dma_conf_reg &= ~SPI_BUF_AFIFO_RST;
+    *spi_dma_conf_reg |= SPI_DMA_AFIFO_RST;
+    *spi_dma_conf_reg &= ~SPI_DMA_AFIFO_RST;
+    
+    volatile uint32_t* spi_cmd_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_CMD_REG);
     *spi_cmd_reg |= SPI_UPDATE;
 
     while (*spi_cmd_reg & SPI_UPDATE);
@@ -137,15 +166,10 @@ void spi2_write_byte(uint8_t data){
     *spi_cmd_reg |= SPI_USR;
 }
 
-void set_dc_pin(bool state){
-    if(state){
-        volatile uint32_t* gpio_out_w1ts_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_OUT_W1TS_REG);
-        *gpio_out_w1ts_reg = (1U << D3);
-    } else {
-        volatile uint32_t* gpio_out_w1tc_reg = reinterpret_cast<volatile uint32_t*> (GPIO_BASE_ADDRESS+GPIO_OUT_W1TC_REG);
-        *gpio_out_w1tc_reg = (1U << D3);
 
-    }
+void spi2_wait_for_ready(){
+    volatile uint32_t* spi_cmd_reg = reinterpret_cast<volatile uint32_t*> (SPI_2_BASE_ADDRESS+SPI_CMD_REG);
+    while(*spi_cmd_reg & SPI_USR);
 }
 
 void setup_spi(uint32_t cmd, uint32_t addr, uint32_t dummy, uint32_t din){

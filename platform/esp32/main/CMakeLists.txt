@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.cpp" "spi_driver.cpp"
+    SRCS "main.cpp" "spi_driver.cpp" "gc0a01a_driver.cpp"
     INCLUDE_DIRS "."
 )
 
